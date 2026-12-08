@@ -1,0 +1,23 @@
+[
+  {
+    "id": "bookstore",
+    "name": "골목서점",
+    "description": "좌석에서 조용히 책을 읽을 수 있는 실내 독립서점",
+    "keywords": ["책", "서점", "독서", "조용히", "실내"],
+    "verified_services": []
+  },
+  {
+    "id": "gallery",
+    "name": "작은전시관",
+    "description": "실내에서 사진 전시를 관람할 수 있는 전시관",
+    "keywords": ["사진", "전시", "실내"],
+    "verified_services": []
+  },
+  {
+    "id": "park",
+    "name": "강변공원",
+    "description": "강변 산책로를 따라 걸을 수 있는 야외 공원",
+    "keywords": ["산책", "야외", "강변", "공원"],
+    "verified_services": []
+  }
+]

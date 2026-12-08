@@ -1,0 +1,28 @@
+{
+  "start_id": "station",
+  "start_time": 780,
+  "end_id": "restaurant",
+  "reservation_time": 870,
+  "places": [
+    {
+      "id": "gallery",
+      "name": "전시관",
+      "stay_minutes": 40,
+      "minimum_stay": 25
+    },
+    {
+      "id": "bookstore",
+      "name": "서점",
+      "stay_minutes": 30,
+      "minimum_stay": 15
+    }
+  ],
+  "travel_legs": [
+    { "origin": "station", "destination": "bookstore", "minutes": 10 },
+    { "origin": "station", "destination": "gallery", "minutes": 25 },
+    { "origin": "bookstore", "destination": "gallery", "minutes": 15 },
+    { "origin": "gallery", "destination": "bookstore", "minutes": 15 },
+    { "origin": "gallery", "destination": "restaurant", "minutes": 10 },
+    { "origin": "bookstore", "destination": "restaurant", "minutes": 20 }
+  ]
+}

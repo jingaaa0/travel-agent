@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>하루 여행 플래너</title>
+    <style>
+      body {
+        max-width: 640px;
+        margin: 3rem auto;
+        padding: 0 1rem;
+        font: 1rem/1.6 system-ui;
+        color: #20352d;
+      }
+      button,
+      input {
+        font: inherit;
+        padding: 0.45rem 0.75rem;
+      }
+      section {
+        margin-top: 1.5rem;
+      }
+      #message {
+        white-space: pre-line;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>하루 여행 플래너</h1>
+    <label
+      >역 출발 시각
+      <input id="trip-start" type="time" value="13:00" required />
+    </label>
+    <label
+      >식당 예약 시각
+      <input id="trip-booking" type="time" value="14:30" required />
+    </label>
+    <button id="start">첫 일정 만들기</button>
+
+    <section>
+      <h2>하고 싶은 활동으로 일정 만들기</h2>
+      <label for="activity">하고 싶은 활동</label>
+      <textarea
+        id="activity"
+        rows="3"
+        placeholder="원하는 활동을 한 줄에 하나씩 입력하세요"
+      ></textarea>
+      <button id="recommend">추천받아 일정 만들기</button>
+    </section>
+
+    <section id="current" hidden>
+      <h2>남은 일정</h2>
+      <p id="applied-times"></p>
+      <ol id="visits"></ol>
+      <label
+        >실제 출발 시각 <input id="departure" type="time" required
+      /></label>
+      <button id="complete">방문 완료</button>
+    </section>
+
+    <p id="message" role="status"></p>
+    <button id="accept-direct" hidden>
+      남은 방문을 건너뛰고 식당으로 이동
+    </button>
+
+    <section>
+      <h2>서울 궁궐 추천 · 11월 일반관람</h2>
+
+      <form id="palace-form">
+        <p>
+          <label
+            >하고 싶은 활동
+            <input
+              name="query"
+              value="서울에서 궁궐을 관람하고 싶어"
+              required
+            />
+          </label>
+        </p>
+        <p>
+          <label
+            >방문 날짜
+            <input name="visit_date" type="date" value="2026-11-30" required />
+          </label>
+          <label
+            >도착 시각
+            <input name="arrival" type="time" value="10:00" required />
+          </label>
+          <label
+            >관람 시간(분)
+            <input
+              name="stay_minutes"
+              type="number"
+              value="60"
+              min="1"
+              max="1440"
+              required
+            />
+          </label>
+        </p>
+        <button type="submit">방문 가능한 궁궐 찾기</button>
+      </form>
+
+      <p id="palace-message" role="status"></p>
+      <a id="palace-source" hidden target="_blank" rel="noopener noreferrer">
+        공식 관람 안내 보기
+      </a>
+      <ul id="palace-excluded"></ul>
+      <form id="palace-delay-form" hidden>
+        <label>
+          도착 상황
+          <input name="message" placeholder="예: 20분 늦을 것 같아" required />
+        </label>
+        <button type="submit">남은 관람 시간 확인</button>
+        <p id="palace-delay-message" role="status"></p>
+      </form>
+      <form id="palace-alternative-form" hidden>
+        <label
+          >다른 궁궐
+          <select name="alternative_id"></select
+        ></label>
+        <label>
+          그곳에 도착할 예상 시각
+          <input name="arrival" type="time" required />
+        </label>
+        <button type="submit">대안 확인</button>
+        <p id="palace-alternative-message" role="status"></p>
+      </form>
+    </section>
+    <script>
+      const startButton = document.querySelector("#start");
+      const completeButton = document.querySelector("#complete");
+      const departure = document.querySelector("#departure");
+      const message = document.querySelector("#message");
+      let trip;
+      let visits = [];
+      const directButton = document.querySelector("#accept-direct");
+      let pendingDirect = null;
+
+      function clock(minutes) {
+        const hours = String(Math.floor(minutes / 60)).padStart(2, "0");
+        const mins = String(minutes % 60).padStart(2, "0");
+        return `${hours}:${mins}`;
+      }
+
+      async function readJson(url, options) {
+        const response = await fetch(url, options);
+        if (!response.ok) {
+          throw new Error(`요청 실패 (HTTP ${response.status})`);
+        }
+        return response.json();
+      }
+
+      function post(url, data) {
+        return readJson(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        });
+      }
+
+      function showVisits() {
+        const list = document.querySelector("#visits");
+        list.replaceChildren();
+
+        for (const visit of visits) {
+          const item = document.createElement("li");
+          item.textContent = `${visit.name} · ${clock(visit.arrival)}~${clock(visit.departure)}`;
+          list.append(item);
+        }
+
+        document.querySelector("#current").hidden = visits.length === 0;
+        if (visits.length > 0) {
+          document.querySelector("#applied-times").textContent =
+            `이 일정의 기준 · 역 출발 ${clock(trip.start_time)} · 식당 예약 ${clock(trip.reservation_time)}`;
+          departure.value = clock(visits[0].departure);
+          completeButton.textContent = `${visits[0].name} 방문 완료`;
+        }
+      }
+
+      function timeToMinutes(value) {
+        const [hours, minutes] = value.split(":").map(Number);
+        return hours * 60 + minutes;
+      }
+
+      async function readTripSettings() {
+        const startValue = document.querySelector("#trip-start").value;
+        const bookingValue = document.querySelector("#trip-booking").value;
+
+        if (!startValue || !bookingValue) {
+          throw new Error(
+            "역 출발 시각과 식당 예약 시각을 모두 입력해 주세요.",
+          );
+        }
+
+        const startTime = timeToMinutes(startValue);
+        const reservationTime = timeToMinutes(bookingValue);
+
+        if (reservationTime <= startTime) {
+          throw new Error(
+            "당일 여행이므로 식당 예약은 역 출발보다 늦게 설정해 주세요.",
+          );
+        }
+
+        const sample = await readJson("/demo/trip");
+        return {
+          ...sample,
+          start_time: startTime,
+          reservation_time: reservationTime,
+        };
+      }
+
+      async function startTrip() {
+        const proposedTrip = await readTripSettings();
+        const plan = await post("/itineraries/plan", proposedTrip);
+
+        if (!plan.feasible) {
+          const kept =
+            visits.length > 0 ? " 현재 표시된 일정은 유지했어요." : "";
+          message.textContent = `두 장소를 모두 방문하려면 ${plan.shortfall_minutes}분이 더 필요해요.${kept}`;
+          return;
+        }
+
+        trip = proposedTrip;
+        visits = plan.visits;
+        clearPendingChoice();
+        showVisits();
+        message.textContent = `식당 예약 ${clock(trip.reservation_time)} · 총 이동 ${plan.travel_minutes}분`;
+      }
+
+      async function completeVisit() {
+        if (!departure.reportValidity()) return;
+        const [hours, minutes] = departure.value.split(":").map(Number);
+        const result = await post("/itineraries/complete-visit", {
+          trip,
+          visits,
+          completed_id: visits[0].id,
+          actual_departure: hours * 60 + minutes,
+        });
+
+        if (result.feasible) {
+          visits = result.visits;
+          showVisits();
+          message.textContent = visits.length
+            ? "실제 출발 시각으로 남은 일정을 갱신했어요."
+            : "관광을 마쳤어요. 지금 식당으로 가면 예약에 맞아요.";
+          return;
+        }
+
+        // 첫 장소는 실제로 방문을 마쳤고, 뒤의 장소들은 아직 방문하지 않았어요.
+        visits = visits.slice(1);
+        showVisits();
+
+        // 남은 시간은 다시 계산해야 하므로 기존 시간표를 확정 일정처럼 표시하지 않아요.
+        const list = document.querySelector("#visits");
+        list.replaceChildren();
+        for (const visit of visits) {
+          const item = document.createElement("li");
+          item.textContent = `${visit.name} · 방문 여부 결정 대기`;
+          list.append(item);
+        }
+
+        completeButton.hidden = true;
+        departure.disabled = true;
+        message.textContent = `원래 일정대로라면 예약에 ${result.shortfall_minutes}분 늦어요.`;
+
+        pendingDirect = result.direct_option;
+        directButton.hidden = pendingDirect === null;
+
+        if (pendingDirect) {
+          const timing = pendingDirect.on_time
+            ? `예약까지 ${pendingDirect.margin_minutes}분 여유가 있어요.`
+            : `예약에 ${-pendingDirect.margin_minutes}분 늦어요.`;
+          message.textContent += `\n식당으로 바로 가면 ${clock(pendingDirect.arrival)} 도착이에요. ${timing}`;
+        }
+      }
+
+      const recommendButton = document.querySelector("#recommend");
+      const activity = document.querySelector("textarea#activity");
+
+      async function planFromActivity() {
+        const queries = activity.value
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line.length > 0);
+
+        if (queries.length === 0 || queries.length > 5) {
+          message.textContent =
+            "원하는 활동을 1~5개, 한 줄에 하나씩 입력해 주세요.";
+          activity.focus();
+          return;
+        }
+
+        const sample = await readTripSettings();
+        const selectedPlaces = new Map();
+        const evidenceLines = [];
+
+        for (const [index, query] of queries.entries()) {
+          message.textContent = `활동 ${index + 1}/${queries.length} 확인 중 · ${query}`;
+
+          const recommendation = await post("/places/recommend", { query });
+
+          if (recommendation.place_id === null) {
+            message.textContent = `‘${query}’에 맞는 장소를 현재 자료에서 확인할 수 없어요.`;
+            return;
+          }
+
+          const place = sample.places.find(
+            (item) => item.id === recommendation.place_id,
+          );
+
+          if (!place) {
+            message.textContent =
+              `‘${query}’의 추천 근거: ${recommendation.evidence}\n` +
+              "이 장소의 이동·체류 시간이 등록되어 있지 않아요.";
+            return;
+          }
+
+          selectedPlaces.set(place.id, place);
+          evidenceLines.push(
+            `• ${query} → ${place.name}: ${recommendation.evidence}`,
+          );
+        }
+
+        const proposedTrip = {
+          ...sample,
+          places: [...selectedPlaces.values()],
+        };
+        const plan = await post("/itineraries/plan", proposedTrip);
+
+        if (!plan.feasible) {
+          message.textContent = `모든 활동을 포함하려면 ${plan.shortfall_minutes}분이 더 필요해요.`;
+          return;
+        }
+
+        trip = proposedTrip;
+        visits = plan.visits;
+        clearPendingChoice();
+        showVisits();
+        message.textContent = [
+          ...evidenceLines,
+          `총 이동 ${plan.travel_minutes}분`,
+        ].join("\n");
+      }
+
+      async function run(action) {
+        startButton.disabled = true;
+        completeButton.disabled = true;
+        try {
+          await action();
+        } catch (error) {
+          message.textContent = error.message;
+        } finally {
+          startButton.disabled = false;
+          recommendButton.disabled = true;
+          completeButton.disabled = false;
+          recommendButton.disabled = false;
+        }
+      }
+
+      startButton.onclick = () => run(startTrip);
+      completeButton.onclick = () => run(completeVisit);
+      recommendButton.onclick = () => run(planFromActivity);
+
+      function clearPendingChoice() {
+        pendingDirect = null;
+        directButton.hidden = true;
+        completeButton.hidden = false;
+        departure.disabled = false;
+      }
+
+      directButton.onclick = () => {
+        if (!pendingDirect) return;
+
+        const arrival = clock(pendingDirect.arrival);
+        visits = [];
+        clearPendingChoice();
+        showVisits();
+        message.textContent = `식당으로 바로 이동해요. 도착 예정 시각은 ${arrival}예요.`;
+      };
+
+      const palaceForm = document.querySelector("#palace-form");
+      let selectedPalaceVisit = null;
+      const palaceMessage = document.querySelector("#palace-message");
+      const palaceSource = document.querySelector("#palace-source");
+      const palaceExcluded = document.querySelector("#palace-excluded");
+
+      palaceForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        selectedPalaceVisit = null;
+        resetAlternatives();
+        delayForm.hidden = true;
+        delayMessage.textContent = "";
+
+        const fields = new FormData(palaceForm);
+        const button = palaceForm.querySelector("button");
+        button.disabled = true;
+        palaceMessage.textContent = "운영시간과 관람 자료를 확인하고 있어요.";
+        palaceSource.hidden = true;
+        palaceSource.removeAttribute("href");
+        palaceExcluded.replaceChildren();
+
+        try {
+          const result = await post("/palaces/recommend", {
+            query: fields.get("query").trim(),
+            visit_date: fields.get("visit_date"),
+            arrival: fields.get("arrival"),
+            stay_minutes: Number(fields.get("stay_minutes")),
+          });
+
+          if (result.status === "recommended") {
+            const place = result.recommendation;
+            selectedPalaceVisit = {
+              place_id: place.place_id,
+              visit_date: fields.get("visit_date"),
+              arrival: fields.get("arrival"),
+              stay_minutes: Number(fields.get("stay_minutes")),
+            };
+            delayForm.hidden = false;
+            palaceMessage.textContent = `${place.name} 추천 · ${place.evidence} (${result.basis})`;
+            palaceSource.href = place.source_url;
+            palaceSource.textContent = `공식 관람 안내 보기 · 자료 확인일 ${place.checked_on}`;
+            palaceSource.hidden = false;
+          } else if (result.status === "no_available_place") {
+            palaceMessage.textContent = `입력한 조건으로 방문 가능한 궁궐을 찾지 못했어요. (${result.basis})`;
+          } else {
+            palaceMessage.textContent = `방문 시간은 맞지만 요청한 활동을 뒷받침할 자료가 부족해요. (${result.basis})`;
+          }
+
+          for (const place of result.excluded) {
+            const item = document.createElement("li");
+            item.textContent = `${place.name} 제외 · ${place.reason}`;
+            palaceExcluded.append(item);
+          }
+        } catch (error) {
+          palaceMessage.textContent = `궁궐 추천을 불러오지 못했어요. ${error.message}`;
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      const delayForm = document.querySelector("#palace-delay-form");
+      const delayMessage = document.querySelector("#palace-delay-message");
+
+      delayForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        const visit = selectedPalaceVisit;
+        const input = delayForm.elements.namedItem("message");
+        const text = input.value.trim();
+        if (!visit || !text) return;
+        resetAlternatives();
+
+        const button = delayForm.querySelector("button");
+        button.disabled = true;
+        delayMessage.textContent = "도착 상황을 확인하고 있어요.";
+
+        try {
+          const result = await post("/palaces/replan", {
+            ...visit,
+            message: text,
+          });
+
+          // 기다리는 사이 새 궁궐을 검색했다면 이전 결과를 표시하지 않아요.
+          if (selectedPalaceVisit !== visit) return;
+
+          if (result.status === "needs_clarification") {
+            delayMessage.textContent = "원래 예정 시각보다 몇 분 늦어질까요?";
+            input.select();
+          } else if (result.status === "shorten_visit") {
+            delayMessage.textContent =
+              `${clock(result.arrival)} 도착 예정 · 최대 ${result.max_stay_minutes}분 관람 가능해요. ` +
+              `원래 계획보다 ${result.shortfall_minutes}분 줄여야 해요.`;
+          } else if (result.status === "as_planned") {
+            delayMessage.textContent = `${clock(result.arrival)} 도착 예정 · 계획대로 ${clock(result.departure)}까지 관람할 수 있어요.`;
+          } else {
+            delayMessage.textContent = `${clock(result.arrival)} 도착 예정 · ${result.reason}`;
+            showAlternatives(result.alternative_candidates ?? []);
+          }
+        } catch (error) {
+          if (selectedPalaceVisit === visit)
+            delayMessage.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+
+      const alternativeForm = document.querySelector(
+        "#palace-alternative-form",
+      );
+      const alternativeMessage = document.querySelector(
+        "#palace-alternative-message",
+      );
+      const alternativeSelect =
+        alternativeForm.elements.namedItem("alternative_id");
+
+      function resetAlternatives() {
+        alternativeForm.hidden = true;
+        alternativeForm.reset();
+        alternativeSelect.replaceChildren();
+        alternativeMessage.textContent = "";
+      }
+
+      function showAlternatives(candidates) {
+        resetAlternatives();
+        for (const candidate of candidates) {
+          alternativeSelect.add(new Option(candidate.name, candidate.place_id));
+        }
+        alternativeForm.hidden = candidates.length === 0;
+      }
+
+      alternativeForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const visit = selectedPalaceVisit;
+        if (!visit) return;
+
+        const fields = new FormData(alternativeForm);
+        const button = alternativeForm.querySelector("button");
+        button.disabled = true;
+
+        try {
+          const result = await post("/palaces/alternatives", {
+            original_id: visit.place_id,
+            alternative_id: fields.get("alternative_id"),
+            visit_date: visit.visit_date,
+            arrival: fields.get("arrival"),
+            stay_minutes: visit.stay_minutes,
+          });
+
+          if (selectedPalaceVisit !== visit || alternativeForm.hidden) return;
+
+          const option = result.alternatives[0];
+          alternativeMessage.textContent = option
+            ? `${option.name}은 ${clock(option.arrival)}~${clock(option.departure)} 관람 가능해요.`
+            : "이 도착 시각에는 희망한 관람 시간을 확보할 수 없어요.";
+        } catch (error) {
+          if (selectedPalaceVisit === visit && !alternativeForm.hidden) {
+            alternativeMessage.textContent = error.message;
+          }
+        } finally {
+          button.disabled = false;
+        }
+      });
+    </script>
+  </body>
+</html>

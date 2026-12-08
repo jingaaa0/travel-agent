@@ -1,0 +1,34 @@
+[
+  {
+    "id": "gyeongbokgung",
+    "name": "경복궁",
+    "description": "서울의 궁궐인 경복궁을 일반관람할 수 있다.",
+    "keywords": ["서울", "궁궐", "경복궁"],
+    "verified_services": [],
+    "regular_hours": {
+      "months": [11],
+      "closed_weekday": 1,
+      "opens": "09:00",
+      "last_entry": "16:00",
+      "closes": "17:00"
+    },
+    "source_url": "https://royal.khs.go.kr/ROYAL/contents/R702000000.do",
+    "checked_on": "2026-11-29"
+  },
+  {
+    "id": "changgyeonggung",
+    "name": "창경궁",
+    "description": "서울의 궁궐인 창경궁을 일반관람할 수 있다.",
+    "keywords": ["서울", "궁궐", "창경궁"],
+    "verified_services": [],
+    "regular_hours": {
+      "months": [11],
+      "closed_weekday": 0,
+      "opens": "09:00",
+      "last_entry": "20:00",
+      "closes": "21:00"
+    },
+    "source_url": "https://royal.khs.go.kr/ROYAL/contents/R702000000.do",
+    "checked_on": "2026-11-29"
+  }
+]
